@@ -3348,10 +3348,11 @@ def _run_verify_matrix_locked(
 
     report_path = _write_simple_report(results, result_path, rule_dsl_path, cargo_dir)
     print(f"[verify:matrix] violations: {report_path}")
-    # The LLM PoC and rerun stages below are disabled: a pair is reported as a
-    # violation only when KLEE finds the DSL negation SAT with a certain symbol.
-    print(f"[verify:matrix] PoC/rerun disabled; done: {result_path}")
-    return 0
+    # LLM PoC + rerun stages restored: for each pair that still needs an LLM
+    # testcase, generate a PoC, rerun it under KLEE, and only report a
+    # violation when the rerun confirms the DSL negation SAT with a certain
+    # symbol.
+    print("[verify:matrix] LLM PoC + rerun ENABLED")
 
     llm_failures = 0
     for row in results:
