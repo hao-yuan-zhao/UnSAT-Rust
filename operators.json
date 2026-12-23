@@ -790,6 +790,74 @@
         "type": "bool"
       },
       "description": "Atomic predicate for Rust raw-pointer-to-reference convertibility."
+    },
+    {
+      "name": "is_initialized_for_type",
+      "input": [
+        {
+          "name": "range",
+          "type": "MemoryRange"
+        },
+        {
+          "name": "type_info",
+          "type": "TypeInfo"
+        }
+      ],
+      "output": {
+        "type": "bool"
+      },
+      "description": "Returns whether the half-open memory range holds initialized values of the given type: every byte is initialized, and where the type has a compact stable representation the stored bits additionally satisfy Rust language validity."
+    },
+    {
+      "name": "is_valid_for_c_str",
+      "input": [
+        {
+          "name": "ptr",
+          "type": "Pointer"
+        },
+        {
+          "name": "access",
+          "type": "string"
+        }
+      ],
+      "output": {
+        "type": "bool"
+      },
+      "description": "C-string lifetime predicate for the returned CStr reference. Currently accepts only the access mode read_no_mutation: no conflicting write occurs throughout the reference lifetime."
+    },
+    {
+      "name": "within",
+      "input": [
+        {
+          "name": "subject",
+          "type": "Value"
+        },
+        {
+          "name": "start",
+          "type": "uint"
+        },
+        {
+          "name": "end",
+          "type": "uint"
+        }
+      ],
+      "output": {
+        "type": "bool"
+      },
+      "description": "Tests membership in the half-open interval [start, end). For a MemoryRange subject, tests full range containment and permits an empty range at end."
+    },
+    {
+      "name": "is_initialized",
+      "input": [
+        {
+          "name": "range",
+          "type": "MemoryRange"
+        }
+      ],
+      "output": {
+        "type": "bool"
+      },
+      "description": "Legacy byte-only initialization check. Prefer is_initialized_for_type when validating a Rust value."
     }
   ],
   "constants": [
