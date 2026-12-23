@@ -41,6 +41,10 @@ class VerifyContextRetryTests(unittest.TestCase):
 
         def generate(**kwargs):
             context_modes.append(kwargs["context_mode"])
+            if kwargs.get("usage_out") is not None:
+                kwargs["usage_out"].append(
+                    {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+                )
             return "generated testcase"
 
         def inject(**kwargs):
@@ -127,6 +131,23 @@ class VerifyContextRetryTests(unittest.TestCase):
 
         self.assertTrue(result["full_rerun_passed"])
         self.assertEqual(context_modes, ["slice"])
+
+    def test_pipeline_collects_llm_usage(self) -> None:
+        reproduced = {
+            "status": "reported-sat",
+            "returncode": 0,
+            "full_rerun_passed": True,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result, _ = self.run_pipeline(root, [reproduced])
+            state = json.loads(
+                (root / "artifacts/testcase-pipeline.json").read_text()
+            )
+
+        expected = [{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}]
+        self.assertEqual(result["llm_usage"], expected)
+        self.assertEqual(state["llm_usage"], expected)
 
 
 if __name__ == "__main__":
