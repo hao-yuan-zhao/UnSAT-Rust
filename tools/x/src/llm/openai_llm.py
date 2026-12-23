@@ -6,6 +6,22 @@ from openai import OpenAI
 from .interface import LLM
 
 
+def _usage_dict(usage) -> dict | None:
+    """Serialize an OpenAI CompletionUsage into a plain dict, keeping every field."""
+    if usage is None:
+        return None
+    dump = getattr(usage, "model_dump", None)
+    if callable(dump):
+        try:
+            return dump()
+        except Exception:
+            pass
+    try:
+        return dict(usage)
+    except (TypeError, ValueError):
+        return {"raw": str(usage)}
+
+
 def _load_openai_api_key_from_dotenv() -> str | None:
     """Load OPENAI_API_KEY from a nearby .env file without printing secrets."""
     for directory in (Path.cwd(), *Path.cwd().parents):
@@ -50,6 +66,7 @@ class OpenAILLM(LLM):
         self._client = OpenAI(api_key=api_key, base_url=base_url or None)
         self._model = model
         self._temperature = temperature
+        self.last_usage = None
 
     def complete(self, system: str, user: str) -> str:
         if os.environ.get("UNSAT_LLM_DEBUG_PROMPTS"):
@@ -63,5 +80,6 @@ class OpenAILLM(LLM):
                 {"role": "user", "content": user},
             ],
         )
+        self.last_usage = _usage_dict(getattr(response, "usage", None))
         content = response.choices[0].message.content
         return content if content is not None else ""

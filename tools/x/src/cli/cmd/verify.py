@@ -2467,6 +2467,7 @@ def _run_llm_testcase_pipeline(
     last_testcase: str | None = None
     last_built_testcase: str | None = None
     semantic_retry_feedback: str | None = None
+    llm_usages: list[dict[str, Any]] = []
     attempt = 1
     while attempt <= max_attempts:
         # A failed sliced attempt gets one conservative full-context attempt at
@@ -2500,6 +2501,7 @@ def _run_llm_testcase_pipeline(
                 retry_feedback=retry_feedback,
                 attempt=attempt,
                 context_mode=context_mode,
+                usage_out=llm_usages,
             )
             testcase = _qualify_crate_module_paths(testcase, injected_dir)
             last_testcase = testcase
@@ -2874,7 +2876,9 @@ def _run_llm_testcase_pipeline(
             "testcase build succeeded but compose-rerun did not produce a result"
         )
     pipeline_state["rerun_returncode"] = rerun_result.get("returncode")
+    rerun_result["llm_usage"] = llm_usages
     pipeline_state["rerun"] = rerun_result
+    pipeline_state["llm_usage"] = llm_usages
     (artifact_dir / "testcase-pipeline.json").write_text(
         json.dumps(pipeline_state, indent=2) + "\n", encoding="utf-8"
     )
@@ -3416,6 +3420,8 @@ def _run_verify_matrix_locked(
             row["rerun_dsl_sat"] = bool(rerun_result.get("dsl_sat"))
             row["rerun_has_certain_symbol"] = bool(rerun_result.get("has_certain_symbol"))
             row["full_rerun_passed"] = bool(rerun_result.get("full_rerun_passed"))
+            row["llm_poc_model"] = args.model
+            row["llm_poc_usage"] = rerun_result.get("llm_usage") or []
             pair_path = _pair_result_path_for_matrix(
                 result_path, str(row.get("callsite") or callsite_id), rule_id
             )

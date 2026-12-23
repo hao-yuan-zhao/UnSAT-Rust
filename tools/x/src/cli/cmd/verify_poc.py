@@ -3793,6 +3793,7 @@ def generate_safe_testcase(
     retry_feedback: str | None = None,
     attempt: int = 1,
     context_mode: str = "slice",
+    usage_out: list[dict[str, Any]] | None = None,
 ) -> str:
     testcase_chains = select_testcase_control_chains(chain)
     reproduction_plans = build_candidate_reproduction_plans(
@@ -3898,6 +3899,9 @@ def generate_safe_testcase(
         "You are a Rust soundness researcher. Return only one ```rust code block.",
         prompt,
     )
+    usage = getattr(llm, "last_usage", None)
+    if usage_out is not None and usage:
+        usage_out.append(usage)
     (artifacts_dir / "testcase-response.txt").write_text(
         response + "\n", encoding="utf-8"
     )
