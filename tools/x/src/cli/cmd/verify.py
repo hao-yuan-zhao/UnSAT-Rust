@@ -2493,6 +2493,7 @@ def _run_llm_testcase_pipeline(
                 chain=chain,
                 report_path=report_json,
                 model=args.model,
+                base_url=getattr(args, "llm_base_url", None),
                 artifacts_dir=artifact_dir,
                 injection=injection,
                 klee_witness=klee_witness,

@@ -399,6 +399,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model used for concrete testcase generation (default: gpt-5.4-mini).",
     )
     verify_parser.add_argument(
+        "--llm-base-url",
+        default=None,
+        help=(
+            "OpenAI-compatible base URL for concrete testcase generation "
+            "(default: api.openai.com)."
+        ),
+    )
+    verify_parser.add_argument(
         "--llm-context",
         choices=("slice", "full"),
         default="slice",

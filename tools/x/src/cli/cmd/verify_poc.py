@@ -3787,6 +3787,7 @@ def generate_safe_testcase(
     model: str,
     artifacts_dir: Path,
     injection: TestcaseInjection,
+    base_url: str | None = None,
     llm: Any | None = None,
     klee_witness: str | None = None,
     retry_feedback: str | None = None,
@@ -3892,7 +3893,7 @@ def generate_safe_testcase(
     (artifacts_dir / "testcase-injection.json").write_text(
         json.dumps(asdict(injection), indent=2) + "\n", encoding="utf-8"
     )
-    llm = llm or OpenAILLM(model=model)
+    llm = llm or OpenAILLM(model=model, base_url=base_url)
     response = llm.complete(
         "You are a Rust soundness researcher. Return only one ```rust code block.",
         prompt,
