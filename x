@@ -125,6 +125,15 @@ if [[ "${1:-}" == "verify" ]]; then
         --env LLVM_SYMBOLIZER_PATH=/usr/bin/llvm-symbolizer-20
         --env MIRSCAN_SYSROOT="$CONTAINER_ROOT/tools/rust/build/x86_64-unknown-linux-gnu/stage1"
     )
+    if [[ -n "${https_proxy:-${HTTPS_PROXY:-}}" ]]; then
+        # The proxy listens on the host's loopback, unreachable from a bridge network.
+        tool_args+=(--network host)
+        for option in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
+            if [[ -n "${!option:-}" ]]; then
+                tool_args+=(--env "$option")
+            fi
+        done
+    fi
 fi
 # Preserve explicit extractor options across the Docker boundary.
 for option in MIRSCAN_FOLLOW_SAFE_HELPERS MIRSCAN_MAX_CALL_DEPTH; do

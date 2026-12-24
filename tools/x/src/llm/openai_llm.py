@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+import httpx
 from openai import OpenAI
 
 from .interface import LLM
@@ -63,7 +64,12 @@ class OpenAILLM(LLM):
                 "OpenAI API key not found. Set the OPENAI_API_KEY environment variable "
                 "or pass api_key explicitly."
             )
-        self._client = OpenAI(api_key=api_key, base_url=base_url or None)
+        self._client = OpenAI(
+            api_key=api_key,
+            base_url=base_url or None,
+            timeout=httpx.Timeout(180, connect=10),
+            max_retries=10,
+        )
         self._model = model
         self._temperature = temperature
         self.last_usage = None
