@@ -715,6 +715,10 @@ fn inject_file_with_macros(
             raw_pointer_places: &raw_pointer_places,
             macros,
             generic_impl_depth: 0,
+            symbol_exported: false,
+            anchor_inserted: false,
+            function_names: Vec::new(),
+            local_items: Vec::new(),
         };
         injector.visit_file_mut(&mut ast);
         if !injector.inserted {
@@ -1176,57 +1180,34 @@ struct Injector<'a> {
     // Enclosing impls with type or const parameters: every instantiation of
     // their methods would define the same exported symbol.
     generic_impl_depth: usize,
+    // A callsite in a nested function is seen by every enclosing function, but
+    // its symbols may only be defined once.
+    symbol_exported: bool,
+    anchor_inserted: bool,
+    function_names: Vec<String>,
+    // (function, item) for items declared in the enclosing function bodies.
+    local_items: Vec<(String, String)>,
 }
 
-impl VisitMut for Injector<'_> {
-    fn visit_item_impl_mut(&mut self, item: &mut syn::ItemImpl) {
-        let generic = has_instantiable_generics(&item.generics);
-        self.generic_impl_depth += usize::from(generic);
-        visit_mut::visit_item_impl_mut(self, item);
-        self.generic_impl_depth -= usize::from(generic);
-    }
-
-    fn visit_item_fn_mut(&mut self, function: &mut syn::ItemFn) {
-        let inserted_before = self.inserted;
-        visit_mut::visit_item_fn_mut(self, function);
-        if !inserted_before && self.inserted {
-            let generic =
-                self.generic_impl_depth > 0 || signature_is_generic(&function.sig);
-            preserve_target_caller_symbol(&mut function.attrs, self.injection, generic);
-            if generic {
-                insert_instantiation_anchor(&mut function.block, self.injection);
-            }
+impl Injector<'_> {
+    fn finish_caller(
+        &mut self,
+        attrs: &mut Vec<syn::Attribute>,
+        sig: &syn::Signature,
+        block: &mut syn::Block,
+    ) {
+        let generic = self.generic_impl_depth > 0 || signature_is_generic(sig);
+        let export = !generic && !self.symbol_exported;
+        self.symbol_exported |= preserve_target_caller_symbol(attrs, self.injection, export);
+        if generic && !self.anchor_inserted {
+            let mut local_items = self.local_items.clone();
+            local_items.extend(block_items(&sig.ident.to_string(), block));
+            self.anchor_inserted =
+                insert_instantiation_anchor(block, self.injection, &local_items);
         }
     }
 
-    fn visit_impl_item_fn_mut(&mut self, function: &mut syn::ImplItemFn) {
-        let inserted_before = self.inserted;
-        visit_mut::visit_impl_item_fn_mut(self, function);
-        if !inserted_before && self.inserted {
-            let generic =
-                self.generic_impl_depth > 0 || signature_is_generic(&function.sig);
-            preserve_target_caller_symbol(&mut function.attrs, self.injection, generic);
-            if generic {
-                insert_instantiation_anchor(&mut function.block, self.injection);
-            }
-        }
-    }
-
-    fn visit_trait_item_fn_mut(&mut self, function: &mut syn::TraitItemFn) {
-        let inserted_before = self.inserted;
-        visit_mut::visit_trait_item_fn_mut(self, function);
-        if !inserted_before && self.inserted {
-            // export_name is rejected on trait default methods; keep only inline(never).
-            function.attrs.retain(|attr| !attr.path().is_ident("inline"));
-            function.attrs.push(parse_quote! { #[inline(never)] });
-        }
-    }
-
-    fn visit_block_mut(&mut self, block: &mut syn::Block) {
-        if self.inserted {
-            return;
-        }
-
+    fn inject_block(&mut self, block: &mut syn::Block) {
         let mut index = 0;
         while index < block.stmts.len() {
             if is_generated_klee_stmt_for_injection(&block.stmts[index], self.injection) {
@@ -1302,6 +1283,60 @@ impl VisitMut for Injector<'_> {
     }
 }
 
+impl VisitMut for Injector<'_> {
+    fn visit_item_impl_mut(&mut self, item: &mut syn::ItemImpl) {
+        let generic = has_instantiable_generics(&item.generics);
+        self.generic_impl_depth += usize::from(generic);
+        visit_mut::visit_item_impl_mut(self, item);
+        self.generic_impl_depth -= usize::from(generic);
+    }
+
+    fn visit_item_fn_mut(&mut self, function: &mut syn::ItemFn) {
+        let inserted_before = self.inserted;
+        self.function_names.push(function.sig.ident.to_string());
+        visit_mut::visit_item_fn_mut(self, function);
+        self.function_names.pop();
+        if !inserted_before && self.inserted {
+            self.finish_caller(&mut function.attrs, &function.sig, &mut function.block);
+        }
+    }
+
+    fn visit_impl_item_fn_mut(&mut self, function: &mut syn::ImplItemFn) {
+        let inserted_before = self.inserted;
+        self.function_names.push(function.sig.ident.to_string());
+        visit_mut::visit_impl_item_fn_mut(self, function);
+        self.function_names.pop();
+        if !inserted_before && self.inserted {
+            self.finish_caller(&mut function.attrs, &function.sig, &mut function.block);
+        }
+    }
+
+    fn visit_trait_item_fn_mut(&mut self, function: &mut syn::TraitItemFn) {
+        let inserted_before = self.inserted;
+        self.function_names.push(function.sig.ident.to_string());
+        visit_mut::visit_trait_item_fn_mut(self, function);
+        self.function_names.pop();
+        if !inserted_before && self.inserted {
+            // export_name is rejected on trait default methods; keep only inline(never).
+            function.attrs.retain(|attr| !attr.path().is_ident("inline"));
+            function.attrs.push(parse_quote! { #[inline(never)] });
+        }
+    }
+
+    fn visit_block_mut(&mut self, block: &mut syn::Block) {
+        if self.inserted {
+            return;
+        }
+
+        let outer_items = self.local_items.len();
+        if let Some(function) = self.function_names.last() {
+            self.local_items.extend(block_items(function, block));
+        }
+        self.inject_block(block);
+        self.local_items.truncate(outer_items);
+    }
+}
+
 fn rust_legacy_symbol_needle(name: &str) -> String {
     name.split("::")
         .filter_map(|part| {
@@ -1370,14 +1405,19 @@ const INSTANCE_SYMBOL_PREFIX: &str = "__klee_inst_";
 /// Reference MIRScan's concrete instance from an exported, non-generic item
 /// nested in the caller's own body: it shares the caller's privacy scope, is
 /// defined once (nested items do not depend on outer generics), and forces
-/// codegen of that instance.
-fn insert_instantiation_anchor(block: &mut syn::Block, injection: &Injection) {
+/// codegen of that instance. Returns whether the anchor was inserted.
+fn insert_instantiation_anchor(
+    block: &mut syn::Block,
+    injection: &Injection,
+    local_items: &[(String, String)],
+) -> bool {
     let Some(path) = injection.instantiation.as_deref() else {
-        return;
+        return false;
     };
-    let Ok(expr) = syn::parse_str::<syn::ExprPath>(path) else {
-        return;
+    let Ok(mut expr) = syn::parse_str::<syn::ExprPath>(path) else {
+        return false;
     };
+    LocalItemPaths { local_items }.visit_expr_path_mut(&mut expr);
     let suffix = injection
         .id
         .replace(|ch: char| !ch.is_ascii_alphanumeric(), "_");
@@ -1398,26 +1438,86 @@ fn insert_instantiation_anchor(block: &mut syn::Block, injection: &Injection) {
         }
     };
     block.stmts.insert(0, anchor);
+    true
 }
 
+fn block_items(function: &str, block: &syn::Block) -> Vec<(String, String)> {
+    block
+        .stmts
+        .iter()
+        .filter_map(|stmt| {
+            let syn::Stmt::Item(item) = stmt else {
+                return None;
+            };
+            let ident = match item {
+                syn::Item::Struct(item) => &item.ident,
+                syn::Item::Enum(item) => &item.ident,
+                syn::Item::Union(item) => &item.ident,
+                syn::Item::Trait(item) => &item.ident,
+                syn::Item::Fn(item) => &item.sig.ident,
+                _ => return None,
+            };
+            Some((function.to_string(), ident.to_string()))
+        })
+        .collect()
+}
+
+/// MIRScan prints an item declared in a function body as
+/// `crate::Type<A>::function::Item`, which is not a nameable path: such an item
+/// is only reachable by its bare name from inside that function.
+struct LocalItemPaths<'a> {
+    local_items: &'a [(String, String)],
+}
+
+impl LocalItemPaths<'_> {
+    fn shorten(&self, qself: &mut Option<syn::QSelf>, path: &mut syn::Path) {
+        let segments: Vec<_> = path.segments.iter().cloned().collect();
+        let Some(function) = segments.windows(2).rposition(|pair| {
+            self.local_items
+                .iter()
+                .any(|(function, item)| pair[0].ident == function && pair[1].ident == item)
+        }) else {
+            return;
+        };
+        path.leading_colon = None;
+        path.segments = segments.into_iter().skip(function + 1).collect();
+        if let Some(qself) = qself {
+            qself.position = qself.position.saturating_sub(function + 1);
+        }
+    }
+}
+
+impl VisitMut for LocalItemPaths<'_> {
+    fn visit_expr_path_mut(&mut self, node: &mut syn::ExprPath) {
+        self.shorten(&mut node.qself, &mut node.path);
+        visit_mut::visit_expr_path_mut(self, node);
+    }
+
+    fn visit_type_path_mut(&mut self, node: &mut syn::TypePath) {
+        self.shorten(&mut node.qself, &mut node.path);
+        visit_mut::visit_type_path_mut(self, node);
+    }
+}
+
+/// Returns whether the caller now carries the exported marker symbol.
 fn preserve_target_caller_symbol(
     attrs: &mut Vec<syn::Attribute>,
     injection: &Injection,
-    generic: bool,
-) {
+    export: bool,
+) -> bool {
     attrs.retain(|attr| !attr.path().is_ident("inline"));
     attrs.push(parse_quote! { #[inline(never)] });
     // A generic caller is instantiated once per type argument, and every
     // instantiation would define the same symbol.
-    if generic || !injection.preserve_export {
-        return;
+    if !export || !injection.preserve_export {
+        return false;
     }
     // Another site in this function already exported a marker symbol: a
     // function has one symbol, so the latest site replaces it.
     attrs.retain(|attr| !is_generated_target_export(attr));
     if !attrs.iter().any(|attr| attr.path().is_ident("export_name")) {
         let Some(caller_name) = injection.caller_name.as_deref() else {
-            return;
+            return false;
         };
         let symbol = format!(
             "{}ZN{}E_{}",
@@ -1429,7 +1529,9 @@ fn preserve_target_caller_symbol(
         );
         let symbol = syn::LitStr::new(&symbol, proc_macro2::Span::call_site());
         attrs.push(parse_quote! { #[unsafe(export_name = #symbol)] });
+        return true;
     }
+    false
 }
 
 struct CallRewrite {
@@ -2857,6 +2959,118 @@ impl<'a, K: 'a, V: 'a> Nodes for &'a [Node<K, V>] {
         assert!(compact.contains("<&[crate::Node<u8,u8>]ascrate::Nodes>::get_nodeasusize"), "{injected}");
         // The generic caller itself keeps no export (one symbol per instance).
         assert!(!compact.contains("__klee_target_"), "{injected}");
+        Ok(())
+    }
+
+    fn inject_nested(
+        name: &str,
+        code: &str,
+        line: usize,
+        col: usize,
+        instantiation: Option<&str>,
+    ) -> Result<String> {
+        let tmp = TempDir::new(name)?;
+        let source = tmp.path().join("lib.rs");
+        write(&source, code)?;
+        let mut injection = export_injection("src-lib-rs-nested", line, col, "lib::caller");
+        injection.instantiation = instantiation.map(str::to_string);
+        inject_file(&source, &[injection])?;
+        Ok(fs::read_to_string(source)?.replace(char::is_whitespace, ""))
+    }
+
+    #[test]
+    fn inject_file_anchors_type_local_to_generic_function() -> Result<()> {
+        let injected = inject_nested(
+            "anchor-local-type-in-fn",
+            r#"pub fn write_zeroes<T>(target: *mut T) {
+    struct Guard<T>(*mut T);
+    impl<T> Drop for Guard<T> {
+        fn drop(&mut self) {
+            let _ = unsafe { self.0.add(1) };
+        }
+    }
+    let _guard = Guard(target);
+}
+"#,
+            5,
+            30,
+            Some("core::ptr::drop_in_place::<crate::write_zeroes::Guard<u8>>"),
+        )?;
+        assert!(injected.contains("core::ptr::drop_in_place::<Guard<u8>>asusize"), "{injected}");
+        assert_eq!(injected.matches("export_name").count(), 1, "{injected}");
+        Ok(())
+    }
+
+    #[test]
+    fn inject_file_anchors_type_local_to_generic_method() -> Result<()> {
+        let injected = inject_nested(
+            "anchor-local-type-in-method",
+            r#"pub struct Small<A>(A);
+impl<A> Small<A> {
+    pub fn insert_many(&mut self) {
+        let _guard = Guard(core::ptr::null_mut::<A>());
+        struct Guard<T>(*mut T);
+        impl<T> Drop for Guard<T> {
+            fn drop(&mut self) {
+                let _ = unsafe { self.0.add(1) };
+            }
+        }
+    }
+}
+"#,
+            8,
+            34,
+            Some("core::ptr::drop_in_place::<crate::Small<A>::insert_many::Guard<u8>>"),
+        )?;
+        assert!(injected.contains("core::ptr::drop_in_place::<Guard<u8>>asusize"), "{injected}");
+        assert_eq!(injected.matches("export_name").count(), 1, "{injected}");
+        Ok(())
+    }
+
+    #[test]
+    fn inject_file_anchors_nested_generic_function_once() -> Result<()> {
+        let injected = inject_nested(
+            "anchor-nested-generic-fn",
+            r#"pub struct Thin<T>(*mut T);
+impl<T> Drop for Thin<T> {
+    fn drop(&mut self) {
+        fn drop_non_singleton<T>(this: &mut Thin<T>) {
+            let _ = unsafe { this.0.add(1) };
+        }
+        drop_non_singleton(self);
+    }
+}
+"#,
+            5,
+            30,
+            Some("core::ptr::drop_in_place::<crate::Thin<u8>>"),
+        )?;
+        assert!(
+            injected.contains("core::ptr::drop_in_place::<crate::Thin<u8>>asusize"),
+            "{injected}"
+        );
+        assert_eq!(injected.matches("export_name").count(), 1, "{injected}");
+        Ok(())
+    }
+
+    #[test]
+    fn inject_file_exports_nested_function_once() -> Result<()> {
+        let injected = inject_nested(
+            "export-nested-fn",
+            r#"pub fn outer(p: *mut u8) {
+    fn inner(p: *mut u8) {
+        let _ = unsafe { p.add(1) };
+    }
+    inner(p);
+}
+"#,
+            3,
+            26,
+            None,
+        )?;
+        assert_eq!(injected.matches("export_name").count(), 1, "{injected}");
+        let export = injected.find("export_name").unwrap();
+        assert!(export > injected.find("fnouter").unwrap(), "{injected}");
         Ok(())
     }
 
