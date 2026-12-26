@@ -220,6 +220,28 @@ how many buggy/total unsafe api: 2/2 100.00%
 how many buggy/total unsafe api callsites: 13/19 68.42%
 ```
 
+## Verification progress log
+
+`x verify` streams two progress markers to stdout so a wrapper can render a
+progress bar. The KLEE matrix phase emits one `[verify:matrix]` line per
+completed pair out of the total:
+
+```text
+[verify:matrix] 3/14 target#2 src-foo-rs-12-8 rule-42
+```
+
+The LLM PoC + rerun phase, which only runs for pairs whose status is
+`violation`, `violation-timeout`, or `low-confidence-sat`, emits a
+`[verify:llm]` line with the same `{n}/{m}` shape:
+
+```text
+[verify:llm] 1/3 target#2 src-foo-rs-12-8 rule-42 artifact-dir=.local/verify/crate-0.1.0/...
+```
+
+`m` is the number of pairs that will actually enter the phase (pairs already
+confirmed by a prior `--resume` rerun are excluded), so the fraction reflects
+live progress within the phase, not the total matrix size.
+
 ## Preserve `unreachable_unchecked` verification targets
 
 AutoInj replaces a direct `unreachable_unchecked()` with

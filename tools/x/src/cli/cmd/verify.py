@@ -3360,11 +3360,13 @@ def _run_verify_matrix_locked(
     print("[verify:matrix] LLM PoC + rerun ENABLED")
 
     llm_failures = 0
-    for row in results:
-        if not _row_needs_llm_testcase(row):
-            continue
-        if args.resume and row.get("full_rerun_passed") is True:
-            continue
+    llm_rows = [
+        row
+        for row in results
+        if _row_needs_llm_testcase(row)
+        and not (args.resume and row.get("full_rerun_passed") is True)
+    ]
+    for llm_index, row in enumerate(llm_rows, 1):
         target_index = row.get("target_index")
         target = target_by_index.get(target_index) if isinstance(target_index, int) else None
         if not isinstance(target, dict):
@@ -3387,7 +3389,7 @@ def _run_verify_matrix_locked(
             )
         artifact_dir = Path(klee_output_dir).parent
         print(
-            f"[verify:llm] target#{target_index} {callsite_id} {rule_id} "
+            f"[verify:llm] {llm_index}/{len(llm_rows)} target#{target_index} {callsite_id} {rule_id} "
             f"artifact-dir={artifact_dir}",
             flush=True,
         )
