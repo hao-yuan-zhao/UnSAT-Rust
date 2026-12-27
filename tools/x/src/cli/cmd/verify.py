@@ -2713,6 +2713,10 @@ def _run_llm_testcase_pipeline(
                         max_attempts,
                     )
                     break
+                pipeline_state["llm_usage"] = llm_usages
+                (artifact_dir / "testcase-pipeline.json").write_text(
+                    json.dumps(pipeline_state, indent=2) + "\n", encoding="utf-8"
+                )
                 raise RuntimeError(
                     f"testcase generation/build failed after {max_attempts} attempts:\n"
                     f"{last_error or exc}"
@@ -2725,6 +2729,10 @@ def _run_llm_testcase_pipeline(
         attempt += 1
 
     if rerun_ll is None:
+        pipeline_state["llm_usage"] = llm_usages
+        (artifact_dir / "testcase-pipeline.json").write_text(
+            json.dumps(pipeline_state, indent=2) + "\n", encoding="utf-8"
+        )
         raise RuntimeError("testcase build did not produce LLVM IR")
 
     if (
@@ -2872,6 +2880,10 @@ def _run_llm_testcase_pipeline(
         json.dumps(pipeline_state, indent=2) + "\n", encoding="utf-8"
     )
     if rerun_result is None:
+        pipeline_state["llm_usage"] = llm_usages
+        (artifact_dir / "testcase-pipeline.json").write_text(
+            json.dumps(pipeline_state, indent=2) + "\n", encoding="utf-8"
+        )
         raise RuntimeError(
             "testcase build succeeded but compose-rerun did not produce a result"
         )
@@ -3459,6 +3471,15 @@ def _run_verify_matrix_locked(
         except Exception as exc:
             row["llm_testcase_status"] = "error"
             row["llm_testcase_error"] = str(exc)
+            row["llm_poc_model"] = args.model
+            _pipeline_path = artifact_dir / "testcase-pipeline.json"
+            if _pipeline_path.is_file():
+                try:
+                    _pipeline_state = _load_json(_pipeline_path)
+                    if isinstance(_pipeline_state, dict):
+                        row["llm_poc_usage"] = _pipeline_state.get("llm_usage") or []
+                except Exception:
+                    pass
             pair_path = _pair_result_path_for_matrix(
                 result_path, str(row.get("callsite") or callsite_id), str(row.get("rule") or "")
             )
